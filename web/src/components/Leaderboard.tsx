@@ -1,0 +1,27 @@
+import { useEffect, useState } from "react";
+import { api } from "../api";
+
+type Row = { rank: number; userId: number; name: string; points: number };
+
+export function Leaderboard({ refresh }: { refresh: string }) {
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<{ leaderboard: Row[] }>("/api/matches/demo/leaderboard")
+      .then((d) => { setRows(d.leaderboard); setError(""); })
+      .catch((e) => setError(e.message));
+  }, [refresh]);
+
+  return (
+    <section aria-labelledby="board-title">
+      <h2 id="board-title">Leaderboard</h2>
+      {error ? <p role="alert" className="error">{error}</p>
+        : !rows ? <p>Loading…</p>
+        : rows.length === 0 ? <p>No guesses yet. Be the first.</p>
+        : <table>
+            <thead><tr><th scope="col">#</th><th scope="col">Fan</th><th scope="col">Points</th></tr></thead>
+            <tbody>{rows.map((r) => <tr key={r.userId}><td>{r.rank}</td><td>{r.name}</td><td>{r.points}</td></tr>)}</tbody>
+          </table>}
+    </section>
+  );
+}

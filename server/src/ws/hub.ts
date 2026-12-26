@@ -1,0 +1,65 @@
+// Live updates: ws://host/ws?matchId=demo&since=41
+import type { Server } from "node:http";
+import { WebSocketServer, WebSocket } from "ws";
+import { ballsSince } from "../db/pool.js";
+import type { BallMessage } from "../engine/simulator.js";
+
+// waiting = messages that arrive while we are still sending the missed balls
+type Fan = { matchId: string; waiting: Array<{ seq?: number }> | null };
+
+export function createHub(server: Server) {
+  const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 1024 });
+  const fans = new Map<WebSocket, Fan>();
+
+  wss.on("connection", async (socket, req) => {
+    const params = new URL(req.url ?? "", "http://x").searchParams;
+    const matchId = params.get("matchId") ?? "demo";
+    const since = params.get("since");
+    if (since !== null && !/^\d{1,9}$/.test(since)) return socket.close(1008, "bad since");
+
+    // 1. Join first and hold new messages, so none can slip past.
+    const fan: Fan = { matchId, waiting: [] };
+    fans.set(socket, fan);
+    socket.on("close", () => fans.delete(socket));
+    socket.on("error", () => fans.delete(socket));
+
+    try {
+      // 2. Send what was missed. (No "since" means no replay; since=0 means everything.)
+      let last = 0;
+      if (since !== null) {
+        for (const ball of await ballsSince(matchId, Number(since))) {
+          socket.send(JSON.stringify(ball));
+          last = ball.seq;
+        }
+      }
+      // 3. Send the held messages, skipping balls already sent, then go live.
+      for (const m of fan.waiting!) if (m.seq === undefined || m.seq > last) socket.send(JSON.stringify(m));
+      fan.waiting = null;
+    } catch (err) {
+      console.error("replay failed", err);
+      socket.close(1011, "replay failed");      // the client reconnects and asks again
+    }
+  });
+
+  // Close connections that stopped answering.
+  const alive = new WeakSet<WebSocket>();
+  wss.on("connection", (s) => { alive.add(s); s.on("pong", () => alive.add(s)); });
+  setInterval(() => {
+    for (const s of wss.clients) { if (!alive.has(s)) s.terminate(); else { alive.delete(s); s.ping(); } }
+  }, 30000).unref();
+
+  function broadcast(matchId: string, data: { seq?: number; [key: string]: unknown }) {
+    const message = JSON.stringify(data);
+    for (const [socket, fan] of fans) {
+      if (fan.matchId !== matchId) continue;
+      if (fan.waiting) fan.waiting.push(data);
+      else if (socket.readyState === WebSocket.OPEN) socket.send(message);
+    }
+  }
+  return {
+    broadcast,
+    publishBall: (ball: BallMessage) => broadcast(ball.matchId, ball),
+    viewers: () => fans.size,
+  };
+}
+export type Hub = ReturnType<typeof createHub>;

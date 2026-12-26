@@ -1,0 +1,11 @@
+{
+  "name": "krikbuzz-live",
+  "private": true,
+  "scripts": {
+    "setup": "npm --prefix server ci && npm --prefix web ci",
+    "build": "npm --prefix web run build && npm --prefix server run build",
+    "db": "npm --prefix server run db",
+    "start": "npm --prefix server start",
+    "test": "npm --prefix server test"
+  }
+}
