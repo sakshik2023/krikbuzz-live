@@ -34,4 +34,16 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   text       text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint text PRIMARY KEY,
+  user_id  integer NOT NULL REFERENCES users(id),
+  data     jsonb   NOT NULL
+);
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS pitch text NOT NULL DEFAULT 'balanced';
+CREATE TABLE IF NOT EXISTS players (
+  name    text PRIMARY KEY,
+  team    text NOT NULL,
+  batting integer NOT NULL,   -- 0 to 100
+  bowling integer NOT NULL
+);
 INSERT INTO matches (id) VALUES ('demo') ON CONFLICT DO NOTHING;

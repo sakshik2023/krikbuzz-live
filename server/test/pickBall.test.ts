@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickBall } from "../src/engine/pickBall.js";
+import { pickBall } from "../src/engine/ballOutcome.js";
 
 test("common outcomes are picked more often", () => {
   const list = [{ name: "dot", count: 3 }, { name: "four", count: 1 }];

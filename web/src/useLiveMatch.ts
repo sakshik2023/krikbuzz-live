@@ -2,14 +2,23 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Ball, type ChatMessage, type NextBallInfo, type Target } from "./api";
 
+// The last balls are kept in the browser, so the scorecard still shows without internet.
+const stored = (): Ball[] => {
+  try { return JSON.parse(localStorage.getItem("balls") ?? "[]"); } catch { return []; }
+};
+
 export function useLiveMatch(matchId: string) {
-  const [balls, setBalls] = useState<Ball[]>([]);             // newest first
+  const [balls, setBalls] = useState<Ball[]>(stored);         // newest first
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [open, setOpen] = useState<Target[]>([]);
   const [next, setNext] = useState<NextBallInfo | null>(null);
   const [status, setStatus] = useState<"loading" | "live" | "offline">("loading");
   const [missed, setMissed] = useState("");                   // "catch me up" text
-  const last = useRef(0);
+  const last = useRef(balls[0]?.seq ?? 0);
+
+  useEffect(() => {
+    try { localStorage.setItem("balls", JSON.stringify(balls.slice(0, 30))); } catch { /* private mode */ }
+  }, [balls]);
 
   useEffect(() => {
     let ws: WebSocket | undefined;
@@ -23,6 +32,8 @@ export function useLiveMatch(matchId: string) {
         setOpen(match.open);
         setNext(match.next);
         setChat((await api<{ messages: ChatMessage[] }>(`/api/matches/${matchId}/chat`)).messages);
+        // Too far behind (or the database was reset): start again from the last 30 balls.
+        if (last.current > match.lastSeq || match.lastSeq - last.current > 200) { last.current = 0; setBalls([]); }
         if (last.current === 0) last.current = Math.max(0, match.lastSeq - 30);   // first visit: last 30 balls
         else {
           const { balls: gap } = await api<{ balls: Ball[] }>(`/api/matches/${matchId}/balls?since=${last.current}`);
@@ -42,6 +53,7 @@ export function useLiveMatch(matchId: string) {
         const m = JSON.parse(event.data);
         if (m.type === "ball") {
           if (m.seq <= last.current) return;                   // duplicate
+          if (m.seq > last.current + 1) { ws?.close(); return; }   // a ball is missing: reconnect and replay
           last.current = m.seq;
           if (m.open) setOpen(m.open);
           if (m.next) setNext(m.next);

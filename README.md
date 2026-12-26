@@ -16,7 +16,10 @@ With the server running, also run the API contract test:
     (PowerShell: $env:BASE_URL="http://localhost:3000"; npm test)
 
 ## Map of the code
-- server/src/engine  scoring (cricket rules), pickBall, predictions, simulator (the loop)
+- server/src/engine, one file per engine: data.ts + players.ts (1), matchState.ts (2), probability.ts (3),
+  ballOutcome.ts (4), rules.ts (5), simulator.ts with ws/hub.ts (6); ai/commentary.ts (7)
+- Player ratings are demo values until you run "npm --prefix server run ratings" on Cricsheet files
+- "npm --prefix server run check" plays 2000 innings and prints the averages
 - server/src/ws      live feed and reconnect replay
 - server/src/routes  sign-in, matches, predictions, chat, ask
 - server/src/ai      AI call, commentary, moderation, ask
@@ -40,5 +43,13 @@ Free Render PostgreSQL expires after 30 days.
 ## Limits
 - `odds.sample.json` is made up. For real odds see server/scripts/buildOdds.ts (npm run odds).
 - Without GEMINI_API_KEY or GROQ_API_KEY, commentary is plain text and Ask/moderation use simple rules.
-- AI commentary is throttled (one line per 15 s, only with viewers) to stay inside free limits.
-- One server only: chat rate limit and live connections are kept in memory.
+- AI commentary: balls are described a few at a time every 12 s (only with viewers), to stay inside free limits.
+- One server needs no Redis. For two or more, set REDIS_URL; one of them takes a database lock and bowls.
+- Not load tested with 50,000 fans; free hosting will not carry that.
+
+## Two servers on one computer
+    REDIS_URL=redis://localhost:6379 PORT=3000 npm start
+    REDIS_URL=redis://localhost:6379 PORT=3001 npm start
+
+## Extras
+Innings summary, offline scorecard (PWA), voice Ask (Chrome/Edge), wicket alerts (needs VAPID keys).

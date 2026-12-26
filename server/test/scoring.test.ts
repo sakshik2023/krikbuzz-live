@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { newInnings, playBall, type Odds, type Outcome } from "../src/engine/scoring.js";
+import { newInnings } from "../src/engine/matchState.js";
+import { playBall } from "../src/engine/rules.js";
+import { type Odds, type Outcome } from "../src/engine/probability.js";
 
 const ball = (x: Partial<Outcome>): Odds => {
   const list = [{ bat: 0, wides: 0, noballs: 0, byes: 0, legbyes: 0, wicket: null, nonStrikerOut: false, count: 1, ...x }];

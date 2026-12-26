@@ -1,5 +1,5 @@
 // Prediction rules as pure functions, so they are easy to test.
-import type { State } from "./scoring.js";
+import type { State } from "./matchState.js";
 
 export const BUCKETS = ["0-5", "6-10", "11+"] as const;
 export type Bucket = (typeof BUCKETS)[number];

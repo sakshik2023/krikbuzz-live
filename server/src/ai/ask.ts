@@ -1,6 +1,7 @@
 // "Ask the match". The AI may only say WHAT is being asked. Every number is counted by this code
 // from saved balls, so the answer cannot be invented.
-import { TEAMS, type NextBall } from "../engine/scoring.js";
+import { TEAMS } from "../engine/data.js";
+import type { NextBall } from "../engine/probability.js";
 import type { BallMessage } from "../engine/simulator.js";
 import { askAi } from "./llm.js";
 
@@ -10,7 +11,7 @@ type Intent = (typeof INTENTS)[number];
 export type Question = { intent: Intent; player: string | null; innings: number | null };
 export type Answer = { answer: string; proof: number[] };
 
-const PLAYERS = TEAMS.flatMap((t) => t.players);
+const PLAYERS = TEAMS.flatMap((t) => t.players.map((p) => p.name));
 const REFUSE: Answer = { answer: "I can't answer that from this match's data.", proof: [] };
 
 export function findPlayer(text: string): string | null {

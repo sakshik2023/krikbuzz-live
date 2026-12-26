@@ -7,9 +7,11 @@ export function Leaderboard({ refresh }: { refresh: string }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    api<{ leaderboard: Row[] }>("/api/matches/demo/leaderboard")
+    // Wait a random moment, so thousands of screens do not all ask at the same instant.
+    const timer = setTimeout(() => api<{ leaderboard: Row[] }>("/api/matches/demo/leaderboard")
       .then((d) => { setRows(d.leaderboard); setError(""); })
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(e.message)), Math.random() * 1500);
+    return () => clearTimeout(timer);
   }, [refresh]);
 
   return (

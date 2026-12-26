@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { answerQuestion, readQuestion } from "../src/ai/ask.js";
 import { openTargets, points } from "../src/engine/predictions.js";
-import { newInnings } from "../src/engine/scoring.js";
+import { newInnings } from "../src/engine/matchState.js";
 
 test("points: 10 for the right bucket, 3 for the next one", () => {
   assert.deepEqual([points("0-5", 5), points("6-10", 5), points("11+", 5), points("11+", 11)], [10, 3, 0, 10]);

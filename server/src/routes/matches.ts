@@ -2,19 +2,23 @@ import { Router } from "express";
 import { z } from "zod";
 import { ask } from "../ai/ask.js";
 import { isAbusive } from "../ai/moderation.js";
+import { summarise, type Summary } from "../ai/summary.js";
+import { allowChat } from "../chatLimit.js";
+import { leaderboard } from "../leaderboard.js";
 import { ballsSince, pool } from "../db/pool.js";
+import { PITCHES } from "../engine/data.js";
 import { BUCKETS, openTargets } from "../engine/predictions.js";
 import { chancesFor } from "../engine/simulator.js";
 import { requireAdmin, requireUser, type User } from "./auth.js";
 import type { Hub } from "../ws/hub.js";
 
-const RECENT = new Map<number, number[]>();   // user id -> times of their last chat messages
+const summaries = new Map<string, Promise<Summary>>();   // one AI call per finished innings
 
 export function matchRoutes(hub: Hub, bowl: (matchId: string) => Promise<object>) {
   const r = Router();
 
   const summary = (m: any) => ({ id: m.id, name: "India vs Australia (demo)", status: "live",
-    lastSeq: m.last_seq, state: m.state, open: openTargets(m.state), next: chancesFor(m.state) });
+    lastSeq: m.last_seq, state: m.state, open: openTargets(m.state), pitch: m.pitch, next: chancesFor(m.state, m.pitch) });
 
   r.get("/", async (_req, res) => {
     const { rows } = await pool.query("SELECT * FROM matches");
@@ -73,11 +77,28 @@ export function matchRoutes(hub: Hub, bowl: (matchId: string) => Promise<object>
   });
 
   r.get("/:id/leaderboard", async (req, res) => {
-    const { rows } = await pool.query(
-      `SELECT u.id AS "userId", u.name, COALESCE(SUM(p.points), 0)::int AS points, COUNT(*)::int AS predictions
-       FROM predictions p JOIN users u ON u.id = p.user_id WHERE p.match_id = $1
-       GROUP BY u.id, u.name ORDER BY points DESC, u.id LIMIT 50`, [req.params.id]);
-    res.json({ leaderboard: rows.map((row, i) => ({ rank: i + 1, ...row })) });
+    res.json({ leaderboard: await leaderboard(req.params.id) });
+  });
+
+  // Summary of the latest finished innings.
+  r.get("/:id/summary", async (req, res) => {
+    const id = req.params.id;
+    const s = (await pool.query("SELECT state FROM matches WHERE id = $1", [id])).rows[0].state;
+    if (!s) { res.json({ summary: null }); return; }
+    const done = s.inningsOver ? { cycle: s.cycle, innings: s.innings }
+      : s.innings === 2 ? { cycle: s.cycle, innings: 1 } : { cycle: s.cycle - 1, innings: 2 };
+    const key = `${id}:${done.cycle}:${done.innings}`;
+    if (!summaries.has(key)) {
+      const { rows } = await pool.query(
+        `SELECT seq, data FROM balls WHERE match_id = $1 AND (data->>'cycle')::int = $2
+         AND (data->>'innings')::int = $3 ORDER BY seq`, [id, done.cycle, done.innings]);
+      if (!rows.length) { res.json({ summary: null }); return; }
+      const made = summarise(rows.map((row) => ({ seq: row.seq, ...row.data })));
+      made.catch(() => summaries.delete(key));
+      summaries.set(key, made);
+      if (summaries.size > 10) summaries.delete(summaries.keys().next().value!);
+    }
+    res.json({ summary: await summaries.get(key) });
   });
 
   r.get("/:id/chat", async (req, res) => {
@@ -89,9 +110,7 @@ export function matchRoutes(hub: Hub, bowl: (matchId: string) => Promise<object>
   r.post("/:id/chat", requireUser, async (req, res) => {
     const { text } = z.object({ text: z.string().trim().min(1).max(300) }).parse(req.body);
     const user: User = res.locals.user;
-    const times = (RECENT.get(user.id) ?? []).filter((t) => Date.now() - t < 10000);
-    if (times.length >= 5) { res.status(429).json({ error: "Slow down: 5 messages per 10 seconds" }); return; }
-    RECENT.set(user.id, [...times, Date.now()]);
+    if (!(await allowChat(user.id))) { res.status(429).json({ error: "Slow down: 5 messages per 10 seconds" }); return; }
     if (await isAbusive(text)) { res.status(422).json({ error: "Message blocked by moderation" }); return; }
     const matchId = String(req.params.id);
     const { rows } = await pool.query(
@@ -103,12 +122,19 @@ export function matchRoutes(hub: Hub, bowl: (matchId: string) => Promise<object>
 
   r.post("/:id/ask", requireUser, async (req, res) => {
     const { question } = z.object({ question: z.string().trim().min(1).max(200) }).parse(req.body);
-    const match = await pool.query("SELECT state FROM matches WHERE id = $1", [req.params.id]);
+    const match = await pool.query("SELECT state, pitch FROM matches WHERE id = $1", [req.params.id]);
     const { rows } = await pool.query(
       `SELECT b.seq, b.data FROM balls b JOIN matches m ON m.id = b.match_id
        WHERE b.match_id = $1 AND b.data->>'cycle' = m.state->>'cycle' ORDER BY b.seq`, [req.params.id]);
     res.json(await ask(question, rows.map((row) => ({ seq: row.seq, ...row.data })),
-      chancesFor(match.rows[0].state)));
+      chancesFor(match.rows[0].state, match.rows[0].pitch)));
+  });
+
+  // The admin chooses the pitch; it changes the chances from the next ball.
+  r.post("/:id/pitch", requireUser, requireAdmin, async (req, res) => {
+    const { pitch } = z.object({ pitch: z.enum(PITCHES) }).parse(req.body);
+    await pool.query("UPDATE matches SET pitch = $2 WHERE id = $1", [req.params.id, pitch]);
+    res.json({ pitch });
   });
 
   r.post("/:id/simulate", requireUser, requireAdmin, async (req, res) => {

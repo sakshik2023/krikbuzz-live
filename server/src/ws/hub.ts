@@ -2,12 +2,14 @@
 import type { Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { ballsSince } from "../db/pool.js";
+import { clearLeaderboard } from "../leaderboard.js";
+import { redis } from "../redis.js";
 import type { BallMessage } from "../engine/simulator.js";
 
 // waiting = messages that arrive while we are still sending the missed balls
 type Fan = { matchId: string; waiting: Array<{ seq?: number }> | null };
 
-export function createHub(server: Server) {
+export async function createHub(server: Server) {
   const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 1024 });
   const fans = new Map<WebSocket, Fan>();
 
@@ -48,7 +50,11 @@ export function createHub(server: Server) {
     for (const s of wss.clients) { if (!alive.has(s)) s.terminate(); else { alive.delete(s); s.ping(); } }
   }, 30000).unref();
 
-  function broadcast(matchId: string, data: { seq?: number; [key: string]: unknown }) {
+  type Data = { seq?: number; [key: string]: unknown };
+
+  // Send to the fans connected to THIS server.
+  function deliver(matchId: string, data: Data) {
+    if (data.type === "ball" && data.isLegal && data.ball === 6) clearLeaderboard(matchId);   // new points
     const message = JSON.stringify(data);
     for (const [socket, fan] of fans) {
       if (fan.matchId !== matchId) continue;
@@ -56,10 +62,21 @@ export function createHub(server: Server) {
       else if (socket.readyState === WebSocket.OPEN) socket.send(message);
     }
   }
+  // With Redis, every server hears every message, so fans on any server get it.
+  if (redis) {
+    const listener = redis.duplicate();
+    listener.on("error", (err) => console.error("redis:", err.message));
+    await listener.connect();
+    await listener.subscribe("live", (text) => { const m = JSON.parse(text); deliver(m.matchId, m.data); });
+  }
+  function broadcast(matchId: string, data: Data) {
+    if (!redis) return deliver(matchId, data);
+    redis.publish("live", JSON.stringify({ matchId, data })).catch(() => deliver(matchId, data));
+  }
   return {
     broadcast,
     publishBall: (ball: BallMessage) => broadcast(ball.matchId, ball),
-    viewers: () => fans.size,
+    viewers: () => (redis ? Math.max(fans.size, 1) : fans.size),   // others may hold the fans
   };
 }
-export type Hub = ReturnType<typeof createHub>;
+export type Hub = Awaited<ReturnType<typeof createHub>>;

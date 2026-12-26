@@ -1,5 +1,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, type Session } from "./api";
+import type { Session } from "./api";
+import { Admin } from "./components/Admin";
+import { Alerts } from "./components/Alerts";
 import { Ask } from "./components/Ask";
 import { Auth } from "./components/Auth";
 import { Chat } from "./components/Chat";
@@ -9,6 +11,7 @@ import { NextBall } from "./components/NextBall";
 import { Predict } from "./components/Predict";
 import { RealMatches } from "./components/RealMatches";
 import { Scoreboard } from "./components/Scoreboard";
+import { Summary } from "./components/Summary";
 import { useLiveMatch } from "./useLiveMatch";
 
 const saved = (): Session | null => {
@@ -26,6 +29,9 @@ export function App() {
   const latest = balls[0];
   // Changes when an over starts and when it ends, which is when points are given.
   const refresh = `${latest?.innings}-${latest?.over}-${latest?.ball === 6 && latest?.isLegal}`;
+
+  // True once no more balls can come in this innings.
+  const ended = latest && (latest.wickets === 10 || latest.overs === "20.0" || (latest.target && latest.score >= latest.target));
 
   function login(s: Session | null) {
     setSession(s);
@@ -55,8 +61,7 @@ export function App() {
 
       <main>
         <Scoreboard balls={balls} status={status} />
-        {session?.user.role === "admin" &&
-          <button onClick={() => api("/api/matches/demo/simulate", {}, session.token).catch((e) => alert(e.message))}>Bowl a ball now</button>}
+        {session?.user.role === "admin" && <Admin token={session.token} />}
         {missed && <p className="banner" role="status">{missed} <button className="ghost" onClick={dismissMissed}>OK</button></p>}
 
         <div className={`layout${tab === "live" ? " show-live" : ""}`}>
@@ -67,11 +72,12 @@ export function App() {
             ))}
           </nav>
 
-          {panel("live", <section><h2>Ball by ball</h2><Feed balls={balls} /></section>)}
+          {panel("live", <><Summary refresh={`${latest?.cycle}-${latest?.innings}-${Boolean(ended)}`} /><section><h2>Ball by ball</h2><Feed balls={balls} /></section></>)}
           <div className="side">
             {panel("play", <>
               {session ? <Predict open={open} session={session} refresh={refresh} /> : tab !== "ask" && <Auth onLogin={login} />}
               <NextBall next={next} />
+              {session && <Alerts session={session} />}
               <Leaderboard refresh={refresh} />
             </>)}
             {panel("chat", <Chat messages={chat} session={session} onSignIn={() => setTab("play")} />)}

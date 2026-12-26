@@ -9,7 +9,7 @@ const providers = [
 const restingUntil = new Map<string, number>();   // skip a provider for a minute after "too many requests"
 export const aiAvailable = providers.length > 0;
 
-export async function askAi(system: string, user: string): Promise<string | null> {
+export async function askAi(system: string, user: string, timeoutMs = 4000): Promise<string | null> {
   for (const p of providers) {
     if ((restingUntil.get(p.url) ?? 0) > Date.now()) continue;
     try {
@@ -18,7 +18,7 @@ export async function askAi(system: string, user: string): Promise<string | null
         headers: { "content-type": "application/json", authorization: `Bearer ${p.key}` },
         body: JSON.stringify({ model: p.model, max_tokens: 500, ...p.extra,
           messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (res.status === 429) restingUntil.set(p.url, Date.now() + 60000);
       if (!res.ok) { console.warn(`AI ${p.model}: HTTP ${res.status}`); continue; }

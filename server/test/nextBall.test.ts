@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { asksNextBall, nextBallAnswer } from "../src/ai/ask.js";
-import { newInnings, nextBallChances } from "../src/engine/scoring.js";
+import { newInnings } from "../src/engine/matchState.js";
+import { nextBallChances } from "../src/engine/probability.js";
 
 const odds = JSON.parse(readFileSync("odds.sample.json", "utf8"));
 
