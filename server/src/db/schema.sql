@@ -46,4 +46,8 @@ CREATE TABLE IF NOT EXISTS players (
   batting integer NOT NULL,   -- 0 to 100
   bowling integer NOT NULL
 );
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS runs integer;       -- what really came in that over
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS cancelled boolean NOT NULL DEFAULT false;   -- the over was not completed
+CREATE INDEX IF NOT EXISTS balls_by_match ON balls (match_id, ((data->>'cycle')::int), ((data->>'innings')::int));
+CREATE INDEX IF NOT EXISTS predictions_by_over ON predictions (match_id, cycle, innings, over_no);
 INSERT INTO matches (id) VALUES ('demo') ON CONFLICT DO NOTHING;

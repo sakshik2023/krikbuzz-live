@@ -9,16 +9,19 @@ const providers = [
 const restingUntil = new Map<string, number>();   // skip a provider for a minute after "too many requests"
 export const aiAvailable = providers.length > 0;
 
-export async function askAi(system: string, user: string, timeoutMs = 4000): Promise<string | null> {
-  for (const p of providers) {
+export async function askAi(system: string, user: string, timeoutMs = 4000, maxTokens = 500): Promise<string | null> {
+  const end = Date.now() + timeoutMs;                    // for all providers together, so callers know the longest wait
+  for (const [i, p] of providers.entries()) {
+    const left = end - Date.now();
+    if (left < 200) break;
     if ((restingUntil.get(p.url) ?? 0) > Date.now()) continue;
     try {
       const res = await fetch(p.url, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${p.key}` },
-        body: JSON.stringify({ model: p.model, max_tokens: 500, ...p.extra,
+        body: JSON.stringify({ model: p.model, max_tokens: maxTokens, ...p.extra,
           messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(Math.round(i < providers.length - 1 ? left * 0.7 : left)),     // leave time for the backup
       });
       if (res.status === 429) restingUntil.set(p.url, Date.now() + 60000);
       if (!res.ok) { console.warn(`AI ${p.model}: HTTP ${res.status}`); continue; }

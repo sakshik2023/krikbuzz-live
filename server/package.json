@@ -5,6 +5,9 @@
   "main": "index.js",
   "scripts": {
     "test": "tsx --test test/*.test.ts",
+    "contract": "tsx --test test/contract.test.ts",
+    "load": "node scripts/load50.mjs",
+    "rush": "node scripts/reconnect.mjs",
     "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/index.js",

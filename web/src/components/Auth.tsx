@@ -16,12 +16,12 @@ export function Auth({ onLogin }: { onLogin: (s: Session) => void }) {
   }
 
   return (
-    <section aria-labelledby="auth-title">
-      <h2 id="auth-title">{signup ? "Create account" : "Log in to play and chat"}</h2>
+    <section id="sign-in" aria-labelledby="auth-title">
+      <h2 id="auth-title">{signup ? "Create account" : "Log in to guess, chat and ask"}</h2>
       <form onSubmit={submit}>
         {signup && <label>Name <input name="name" required maxLength={40} /></label>}
-        <label>Email <input name="email" type="email" required /></label>
-        <label>Password <input name="password" type="password" minLength={6} required /></label>
+        <label>Email <input name="email" type="email" required autoComplete="email" /></label>
+        <label>Password <input name="password" type="password" minLength={6} required autoComplete={signup ? "new-password" : "current-password"} /></label>
         <button disabled={busy}>{busy ? "Please wait…" : signup ? "Sign up" : "Log in"}</button>
       </form>
       {error && <p role="alert" className="error">{error}</p>}

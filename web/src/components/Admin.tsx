@@ -10,7 +10,7 @@ export function Admin({ token }: { token: string }) {
   const send = (path: string, body: object) => api(`/api/matches/demo/${path}`, body, token).catch((e) => alert(e.message));
 
   return (
-    <section aria-label="Admin">
+    <section className="admin" aria-label="Admin">
       <label>Pitch
         <select value={pitch} onChange={(e) => { setPitch(e.target.value); send("pitch", { pitch: e.target.value }); }}>
           <option value="balanced">Balanced</option>

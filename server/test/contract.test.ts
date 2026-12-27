@@ -39,8 +39,10 @@ test("the required API contract", { skip: !base }, async () => {
   assert.ok(Array.isArray((await call("/api/matches/demo/leaderboard")).body.leaderboard));
 
   assert.equal((await call("/api/matches/demo/chat", { text: "you idiot" }, token)).status, 422);
-  for (let i = 0; i < 4; i++) assert.equal((await call("/api/matches/demo/chat", { text: "come on!" }, token)).status, 201);
-  assert.equal((await call("/api/matches/demo/chat", { text: "come on!" }, token)).status, 429);
+  // Normal sentences, because this test also runs on the live site, where fans can see them.
+  for (const text of ["What a match!", "Great over", "Who wins this?", "Love this ground"])
+    assert.equal((await call("/api/matches/demo/chat", { text }, token)).status, 201);
+  assert.equal((await call("/api/matches/demo/chat", { text: "One more" }, token)).status, 429);
 
   assert.equal(typeof (await call("/api/matches/demo/ask", { question: "What is the score?" }, token)).body.answer, "string");
   assert.equal((await call("/api/matches/demo/simulate", {}, token)).status, 403);

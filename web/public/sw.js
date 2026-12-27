@@ -1,5 +1,5 @@
 // Service worker: keeps a copy of the page for offline use, and shows wicket alerts.
-const CACHE = "krikbuzz-1";
+const CACHE = "krikbuzz-3";
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -9,7 +9,10 @@ self.addEventListener("install", (event) => {
     await self.skipWaiting();
   })());
 });
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (event) => event.waitUntil((async () => {
+  for (const name of await caches.keys()) if (name !== CACHE) await caches.delete(name);      // old versions
+  await self.clients.claim();
+})()));
 
 // Internet first; the saved copy only when the network fails. Live data (/api) is never saved.
 self.addEventListener("fetch", (event) => {

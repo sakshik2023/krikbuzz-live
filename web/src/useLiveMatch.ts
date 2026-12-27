@@ -1,14 +1,20 @@
 // Keeps the ball feed and chat up to date, and recovers after a lost connection.
 import { useEffect, useRef, useState } from "react";
-import { api, type Ball, type ChatMessage, type NextBallInfo, type Target } from "./api";
+import { addBall, type Card } from "../../server/src/engine/scorecard";
+import { api, type Ball, type ChatMessage, type Features, type NextBallInfo, type Target } from "./api";
 
-// The last balls are kept in the browser, so the scorecard still shows without internet.
-const stored = (): Ball[] => {
-  try { return JSON.parse(localStorage.getItem("balls") ?? "[]"); } catch { return []; }
-};
+// The last balls and the scorecard are kept in the browser, so they still show without internet.
+function stored<T>(key: string, empty: T): T {
+  try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? empty; } catch { return empty; }
+}
+function store(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ }
+}
 
 export function useLiveMatch(matchId: string) {
-  const [balls, setBalls] = useState<Ball[]>(stored);         // newest first
+  const [balls, setBalls] = useState<Ball[]>(() => stored("balls", []));   // newest first
+  const [card, setCard] = useState<Card | null>(() => stored("card", null));
+  const [features, setFeatures] = useState<Features>({ ai: false, alerts: false, realScores: false });
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [open, setOpen] = useState<Target[]>([]);
   const [next, setNext] = useState<NextBallInfo | null>(null);
@@ -16,9 +22,8 @@ export function useLiveMatch(matchId: string) {
   const [missed, setMissed] = useState("");                   // "catch me up" text
   const last = useRef(balls[0]?.seq ?? 0);
 
-  useEffect(() => {
-    try { localStorage.setItem("balls", JSON.stringify(balls.slice(0, 30))); } catch { /* private mode */ }
-  }, [balls]);
+  useEffect(() => store("balls", balls.slice(0, 30)), [balls]);
+  useEffect(() => store("card", card), [card]);
 
   useEffect(() => {
     let ws: WebSocket | undefined;
@@ -27,11 +32,15 @@ export function useLiveMatch(matchId: string) {
 
     async function connect() {
       try {
-        const { matches } = await api<{ matches: { id: string; lastSeq: number; open: Target[]; next: NextBallInfo }[] }>("/api/matches");
+        const { matches, features } = await api<{ features: Features;
+          matches: { id: string; lastSeq: number; open: Target[]; next: NextBallInfo }[] }>("/api/matches");
+        setFeatures(features);
         const match = matches.find((m) => m.id === matchId)!;
         setOpen(match.open);
         setNext(match.next);
         setChat((await api<{ messages: ChatMessage[] }>(`/api/matches/${matchId}/chat`)).messages);
+        // The whole scorecard once; after this every live ball is added to it here.
+        setCard((await api<{ scorecard: Card }>(`/api/matches/${matchId}/scorecard`)).scorecard);
         // Too far behind (or the database was reset): start again from the last 30 balls.
         if (last.current > match.lastSeq || match.lastSeq - last.current > 200) { last.current = 0; setBalls([]); }
         if (last.current === 0) last.current = Math.max(0, match.lastSeq - 30);   // first visit: last 30 balls
@@ -58,8 +67,9 @@ export function useLiveMatch(matchId: string) {
           if (m.open) setOpen(m.open);
           if (m.next) setNext(m.next);
           setBalls((list) => [m as Ball, ...list].slice(0, 60));
+          setCard((c) => c && addBall(c, m as Ball));
         } else if (m.type === "commentary") {
-          setBalls((list) => list.map((b) => (b.seq === m.ballSeq ? { ...b, commentary: m.text } : b)));
+          setBalls((list) => list.map((b) => (b.seq === m.ballSeq ? { ...b, commentary: m.text, commentaryBy: "ai" } : b)));
         } else if (m.type === "chat") {
           setChat((list) => (list.some((c) => c.id === m.id) ? list : [...list, m].slice(-50)));
         }
@@ -73,5 +83,5 @@ export function useLiveMatch(matchId: string) {
     return () => { stopped = true; clearTimeout(timer); ws?.close(); };
   }, [matchId]);
 
-  return { balls, chat, open, next, status, missed, dismissMissed: () => setMissed("") };
+  return { balls, card, features, chat, open, next, status, missed, dismissMissed: () => setMissed("") };
 }

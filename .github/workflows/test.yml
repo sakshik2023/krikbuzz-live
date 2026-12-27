@@ -1,0 +1,26 @@
+# Runs every check on each push: types, unit tests, database tests, then the API contract against a running server.
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["15432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 20
+    env: { JWT_SECRET: only-for-tests, ADMIN_EMAIL: admin@example.com, ADMIN_PASSWORD: only-for-tests }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm run setup
+      - run: npm run build
+      - run: DB_TEST=1 npm test
+      - name: Contract test and 50 viewers against a running server
+        run: |
+          npm start &
+          until curl -sf localhost:3000/api/health; do sleep 1; done
+          BASE_URL=http://localhost:3000 npm --prefix server run contract
+          node server/scripts/load50.mjs ws://localhost:3000

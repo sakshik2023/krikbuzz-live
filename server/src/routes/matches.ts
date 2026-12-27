@@ -3,12 +3,16 @@ import { z } from "zod";
 import { ask } from "../ai/ask.js";
 import { isAbusive } from "../ai/moderation.js";
 import { summarise, type Summary } from "../ai/summary.js";
-import { allowChat } from "../chatLimit.js";
+import { allow, DAY, MINUTE } from "../limits.js";
 import { leaderboard } from "../leaderboard.js";
-import { ballsSince, pool } from "../db/pool.js";
+import { currentBalls, pool } from "../db/pool.js";
 import { PITCHES } from "../engine/data.js";
 import { BUCKETS, openTargets } from "../engine/predictions.js";
+import { cardOf } from "../engine/scorecard.js";
 import { chancesFor } from "../engine/simulator.js";
+import { aiAvailable } from "../ai/llm.js";
+import { allMatches, findMatch, forget, missedBalls, shared } from "../shared.js";
+import { alertsEnabled } from "./push.js";
 import { requireAdmin, requireUser, type User } from "./auth.js";
 import type { Hub } from "../ws/hub.js";
 
@@ -21,21 +25,27 @@ export function matchRoutes(hub: Hub, bowl: (matchId: string) => Promise<object>
     lastSeq: m.last_seq, state: m.state, open: openTargets(m.state), pitch: m.pitch, next: chancesFor(m.state, m.pitch) });
 
   r.get("/", async (_req, res) => {
-    const { rows } = await pool.query("SELECT * FROM matches");
-    res.json({ matches: rows.map(summary) });
+    // "features" tells the website which optional parts are switched on, so it never shows a dead button.
+    res.json({ matches: (await allMatches()).map(summary),
+      features: { ai: aiAvailable, alerts: alertsEnabled, realScores: Boolean(process.env.CRICKET_API_KEY) } });
   });
 
   // Every route below needs a match that exists.
   r.param("id", async (_req, res, next, id) => {
-    const { rowCount } = await pool.query("SELECT 1 FROM matches WHERE id = $1", [id]);
-    if (!rowCount) { res.status(404).json({ error: "No such match" }); return; }
+    if (!(await findMatch(id))) { res.status(404).json({ error: "No such match" }); return; }
     next();
   });
 
   r.get("/:id/balls", async (req, res) => {
     const since = String(req.query.since ?? "0");
     if (!/^\d{1,9}$/.test(since)) { res.status(400).json({ error: "since must be a number" }); return; }
-    res.json({ balls: await ballsSince(req.params.id, Number(since)) });
+    res.json({ balls: await missedBalls(req.params.id, Number(since)) });
+  });
+
+  // The full scorecard of the current match. Browsers load it once and then add each live ball themselves.
+  r.get("/:id/scorecard", async (req, res) => {
+    const { id } = req.params;
+    res.json({ scorecard: await shared(`${id}:scorecard`, async () => cardOf(await currentBalls(id))) });
   });
 
   r.post("/:id/predictions", requireUser, async (req, res) => {
@@ -67,12 +77,9 @@ export function matchRoutes(hub: Hub, bowl: (matchId: string) => Promise<object>
   // The signed-in fan's own guesses, so it is clear where each point came from.
   r.get("/:id/predictions/mine", requireUser, async (req, res) => {
     const { rows } = await pool.query(
-      `SELECT p.cycle, p.innings, p.over_no AS over, p.bucket, p.points,
-         (SELECT SUM((b.data->>'totalRuns')::int)::int FROM balls b WHERE b.match_id = p.match_id
-            AND (b.data->>'cycle')::int = p.cycle AND (b.data->>'innings')::int = p.innings
-            AND (b.data->>'over')::int = p.over_no) AS runs
-       FROM predictions p WHERE p.match_id = $1 AND p.user_id = $2
-       ORDER BY p.cycle DESC, p.innings DESC, p.over_no DESC LIMIT 5`, [req.params.id, res.locals.user.id]);
+      `SELECT cycle, innings, over_no AS over, bucket, points, runs, cancelled
+       FROM predictions WHERE match_id = $1 AND user_id = $2
+       ORDER BY cycle DESC, innings DESC, over_no DESC LIMIT 5`, [req.params.id, res.locals.user.id]);
     res.json({ predictions: rows });
   });
 
@@ -83,7 +90,7 @@ export function matchRoutes(hub: Hub, bowl: (matchId: string) => Promise<object>
   // Summary of the latest finished innings.
   r.get("/:id/summary", async (req, res) => {
     const id = req.params.id;
-    const s = (await pool.query("SELECT state FROM matches WHERE id = $1", [id])).rows[0].state;
+    const s = (await findMatch(id)).state;
     if (!s) { res.json({ summary: null }); return; }
     const done = s.inningsOver ? { cycle: s.cycle, innings: s.innings }
       : s.innings === 2 ? { cycle: s.cycle, innings: 1 } : { cycle: s.cycle - 1, innings: 2 };
@@ -102,15 +109,15 @@ export function matchRoutes(hub: Hub, bowl: (matchId: string) => Promise<object>
   });
 
   r.get("/:id/chat", async (req, res) => {
-    const { rows } = await pool.query(
-      "SELECT id, name, text FROM chat_messages WHERE match_id = $1 ORDER BY id DESC LIMIT 50", [req.params.id]);
-    res.json({ messages: rows.reverse() });
+    const { id } = req.params;
+    res.json({ messages: await shared(`${id}:chat`, async () => (await pool.query(
+      "SELECT id, name, text FROM chat_messages WHERE match_id = $1 ORDER BY id DESC LIMIT 50", [id])).rows.reverse()) });
   });
 
   r.post("/:id/chat", requireUser, async (req, res) => {
     const { text } = z.object({ text: z.string().trim().min(1).max(300) }).parse(req.body);
     const user: User = res.locals.user;
-    if (!(await allowChat(user.id))) { res.status(429).json({ error: "Slow down: 5 messages per 10 seconds" }); return; }
+    if (!(await allow(`chat:${user.id}`, 5, 10_000))) { res.status(429).json({ error: "Slow down: 5 messages per 10 seconds" }); return; }
     if (await isAbusive(text)) { res.status(422).json({ error: "Message blocked by moderation" }); return; }
     const matchId = String(req.params.id);
     const { rows } = await pool.query(
@@ -122,18 +129,20 @@ export function matchRoutes(hub: Hub, bowl: (matchId: string) => Promise<object>
 
   r.post("/:id/ask", requireUser, async (req, res) => {
     const { question } = z.object({ question: z.string().trim().min(1).max(200) }).parse(req.body);
+    const user: User = res.locals.user;
+    if (!(await allow(`ask:${user.id}`, 30, MINUTE))) { res.status(429).json({ error: "Slow down: 30 questions per minute" }); return; }
+    // 100 AI calls a day for one fan, 500 for the site: commentary and moderation use the same free plan.
+    const mayUseAi = async () => await allow(`ask-ai:${user.id}`, 100, DAY) && await allow("ask-ai", 500, DAY);
     const match = await pool.query("SELECT state, pitch FROM matches WHERE id = $1", [req.params.id]);
-    const { rows } = await pool.query(
-      `SELECT b.seq, b.data FROM balls b JOIN matches m ON m.id = b.match_id
-       WHERE b.match_id = $1 AND b.data->>'cycle' = m.state->>'cycle' ORDER BY b.seq`, [req.params.id]);
-    res.json(await ask(question, rows.map((row) => ({ seq: row.seq, ...row.data })),
-      chancesFor(match.rows[0].state, match.rows[0].pitch)));
+    res.json(await ask(question, await currentBalls(String(req.params.id)),
+      chancesFor(match.rows[0].state, match.rows[0].pitch), mayUseAi));
   });
 
   // The admin chooses the pitch; it changes the chances from the next ball.
   r.post("/:id/pitch", requireUser, requireAdmin, async (req, res) => {
     const { pitch } = z.object({ pitch: z.enum(PITCHES) }).parse(req.body);
     await pool.query("UPDATE matches SET pitch = $2 WHERE id = $1", [req.params.id, pitch]);
+    forget("matches");
     res.json({ pitch });
   });
 

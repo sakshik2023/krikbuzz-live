@@ -7,8 +7,8 @@ import type { BallMessage } from "../engine/simulator.js";
 import { requireUser } from "./auth.js";
 
 const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey } = process.env;
-const enabled = Boolean(publicKey && privateKey);
-if (enabled) setVapidDetails(process.env.VAPID_SUBJECT || "mailto:admin@example.com", publicKey!, privateKey!);
+export const alertsEnabled = Boolean(publicKey && privateKey);
+if (alertsEnabled) setVapidDetails(process.env.VAPID_SUBJECT || "mailto:admin@example.com", publicKey!, privateKey!);
 
 // The server sends requests to this address, so only real browser push services are accepted.
 export function isPushAddress(url: string) {
@@ -20,7 +20,7 @@ export function isPushAddress(url: string) {
 }
 
 export const push = Router();
-push.get("/key", (_req, res) => { res.json({ key: enabled ? publicKey : null }); });
+push.get("/key", (_req, res) => { res.json({ key: alertsEnabled ? publicKey : null }); });
 push.post("/subscribe", requireUser, async (req, res) => {
   const sub = z.object({ endpoint: z.string().max(1000).refine(isPushAddress),
     keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }) }).parse(req.body);
@@ -32,7 +32,7 @@ push.post("/subscribe", requireUser, async (req, res) => {
 
 let lastSent = 0;
 export async function notifyWicket(ball: BallMessage) {
-  if (!enabled || !ball.wicket || Date.now() - lastSent < 60000) return;     // at most one a minute
+  if (!alertsEnabled || !ball.wicket || Date.now() - lastSent < 60000) return;     // at most one a minute
   lastSent = Date.now();
   const message = JSON.stringify({ title: "Wicket!", body: `${ball.playerOut} is out. ${ball.battingTeam} ${ball.score}/${ball.wickets}` });
   const { rows } = await pool.query("SELECT data FROM push_subscriptions");

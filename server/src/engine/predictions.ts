@@ -1,5 +1,6 @@
 // Prediction rules as pure functions, so they are easy to test.
 import type { State } from "./matchState.js";
+import type { Ball } from "./rules.js";
 
 export const BUCKETS = ["0-5", "6-10", "11+"] as const;
 export type Bucket = (typeof BUCKETS)[number];
@@ -18,6 +19,10 @@ export function openTargets(s: State | null): Target[] {
   list.push({ ...next, over: 1 });
   return list;
 }
+
+// Did this ball finish the over? Only a LEGAL sixth ball does. A wide after ball 6 leaves the ball count at 6,
+// so looking at the count alone would score the next over from its first wide.
+export const overIsComplete = (ball: Ball) => ball.isLegal && ball.ball === 6;
 
 export function points(guess: Bucket, runs: number): number {
   const actual = runs <= 5 ? 0 : runs <= 10 ? 1 : 2;

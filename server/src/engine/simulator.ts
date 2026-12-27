@@ -2,7 +2,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import type pg from "pg";
 import { pool } from "../db/pool.js";
-import { openTargets, points, type Bucket } from "./predictions.js";
+import { describe } from "../ai/plainLine.js";
+import { BUCKETS, openTargets, overIsComplete, points } from "./predictions.js";
 import type { Pitch } from "./data.js";
 import { newInnings, type State } from "./matchState.js";
 import { nextBallChances, type Odds } from "./probability.js";
@@ -16,21 +17,28 @@ export const chancesFor = (state: State | null, pitch: Pitch) => nextBallChances
 
 const TICK_MS = Number(process.env.TICK_MS) || 2500;
 
-async function settlePredictions(client: pg.PoolClient, matchId: string, state: State) {
-  const where = [matchId, state.cycle, state.innings, state.lastOver];
-  if (state.legalBalls % 6 === 0) {                       // the over is complete
+async function settlePredictions(client: pg.PoolClient, matchId: string, state: State, ball: Ball) {
+  const innings = [matchId, state.cycle, state.innings];
+  if (overIsComplete(ball)) {
     const { rows } = await client.query(
       `SELECT COALESCE(SUM((data->>'totalRuns')::int), 0)::int AS runs FROM balls
        WHERE match_id = $1 AND (data->>'cycle')::int = $2 AND (data->>'innings')::int = $3 AND (data->>'over')::int = $4`,
-      where);
-    for (const bucket of ["0-5", "6-10", "11+"] as Bucket[]) {
+      [...innings, ball.over]);
+    for (const bucket of BUCKETS) {
       await client.query(
-        `UPDATE predictions SET points = $5 WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over_no = $4
-         AND bucket = $6`, [...where, points(bucket, rows[0].runs), bucket]);
+        `UPDATE predictions SET points = $5, runs = $6 WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over_no = $4
+         AND bucket = $7 AND points IS NULL`, [...innings, ball.over, points(bucket, rows[0].runs), rows[0].runs, bucket]);
     }
   }
-  // An over cut short by the end of an innings is never scored: its points stay empty.
+  // The innings ended: overs that were cut short or never bowled cannot be scored.
+  if (state.inningsOver) await client.query(
+    `UPDATE predictions SET cancelled = true WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND points IS NULL`, innings);
 }
+
+// The match loops forever, so without this the database would fill up. Old matches go; points stay in "predictions".
+const KEEP_MATCHES = Number(process.env.KEEP_MATCHES) || 5;
+const forgetOldBalls = (client: pg.PoolClient, matchId: string, cycle: number) => client.query(
+  "DELETE FROM balls WHERE match_id = $1 AND (data->>'cycle')::int <= $2", [matchId, cycle - KEEP_MATCHES]);
 
 export async function playOneBall(matchId: string) {
   const client = await pool.connect();
@@ -42,10 +50,14 @@ export async function playOneBall(matchId: string) {
     const seq: number = rows[0].last_seq + 1;
     const previous: State = rows[0].state ?? newInnings(1, 1, null);
     const pitch: Pitch = rows[0].pitch;
-    const { state, ball } = playBall(previous, odds, Math.random, pitch);
+    const played = playBall(previous, odds, Math.random, pitch);
+    const state = played.state;
+    // Every ball gets a line at once, written by code. The AI may replace it a few seconds later.
+    const ball = { ...played.ball, commentary: describe(played.ball, seq), commentaryBy: "code" as "code" | "ai" };
     await client.query("UPDATE matches SET last_seq = $2, state = $3 WHERE id = $1", [matchId, seq, state]);
     await client.query("INSERT INTO balls (match_id, seq, data) VALUES ($1, $2, $3)", [matchId, seq, ball]);
-    await settlePredictions(client, matchId, state);
+    await settlePredictions(client, matchId, state, ball);
+    if (state.cycle !== previous.cycle) await forgetOldBalls(client, matchId, state.cycle);
     await client.query("COMMIT");
     return { type: "ball" as const, matchId, seq, ...ball, open: openTargets(state), next: chancesFor(state, pitch) };
   } catch (err) {
@@ -55,7 +67,7 @@ export async function playOneBall(matchId: string) {
     client.release();
   }
 }
-export type BallMessage = { type: "ball"; matchId: string; seq: number; commentary?: string } & Ball;
+export type BallMessage = { type: "ball"; matchId: string; seq: number; commentary?: string; commentaryBy?: "code" | "ai" } & Ball;
 
 export function createSimulator(publish: (ball: BallMessage) => void) {
   let queue: Promise<unknown> = Promise.resolve();
@@ -78,5 +90,5 @@ export function createSimulator(publish: (ball: BallMessage) => void) {
   }
   return { bowl,
     start: () => { running = true; void tick(); },
-    stop: () => { running = false; } };
+    stop: () => { running = false; return queue; } };     // resolves when the last ball is saved
 }

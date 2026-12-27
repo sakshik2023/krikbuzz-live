@@ -1,37 +1,26 @@
-# Render "Blueprint": creates the free web service and free PostgreSQL together.
-databases:
-  - name: krikbuzz-db
-    plan: free
+# Render "Blueprint" for the web service. The database is NOT created here on purpose: a free Render PostgreSQL
+# expires 30 days after it is created, and this site must stay up longer. See "Deploy" in README.md.
 services:
   - type: web
     name: krikbuzz-live
     runtime: node
     plan: free
+    region: singapore          # closest to India. Create the database in the same city: every ball makes several queries
     buildCommand: npm --prefix web ci --include=dev && npm --prefix server ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
-      - key: NODE_VERSION
-        value: "22"
-      - key: DATABASE_URL
-        fromDatabase: { name: krikbuzz-db, property: connectionString }
-      - key: JWT_SECRET
-        generateValue: true
-      - key: ADMIN_EMAIL
-        sync: false
-      - key: ADMIN_PASSWORD
-        sync: false
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: REDIS_URL
-        sync: false
-      - key: VAPID_PUBLIC_KEY
-        sync: false
-      - key: VAPID_PRIVATE_KEY
-        sync: false
-      - key: VAPID_SUBJECT
-        sync: false
-      - key: GROQ_API_KEY
-        sync: false
-      - key: CRICKET_API_KEY
-        sync: false
+      - { key: NODE_VERSION, value: "22" }
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: DATABASE_URL, sync: false }
+      - { key: GEMINI_API_KEY, sync: false }
+      - { key: GROQ_API_KEY, sync: false }
+      - { key: ADMIN_EMAIL, sync: false }
+      - { key: ADMIN_PASSWORD, sync: false }
+      - { key: DEMO_FAN_EMAIL, sync: false }
+      - { key: DEMO_FAN_PASSWORD, sync: false }
+      - { key: VAPID_PUBLIC_KEY, sync: false }
+      - { key: VAPID_PRIVATE_KEY, sync: false }
+      - { key: VAPID_SUBJECT, sync: false }
+      - { key: REDIS_URL, sync: false }
+      - { key: CRICKET_API_KEY, sync: false }

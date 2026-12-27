@@ -1,5 +1,6 @@
 // Innings summary: the code picks 3 highlights from saved balls; the AI may only retell them.
 import type { BallMessage } from "../engine/simulator.js";
+import { TEAMS } from "../engine/data.js";
 import { askAi } from "./llm.js";
 
 export type Summary = { innings: number; title: string; text: string; highlights: string[] };
@@ -18,10 +19,17 @@ export function inningsFacts(balls: BallMessage[]) {
     title: `${last.battingTeam} ${last.score}/${last.wickets} in ${last.overs} overs`,
     highlights: [
       `Top scorer: ${batter}, ${batterRuns} runs`,
-      taken ? `Best bowler: ${bowler}, ${taken} wickets` : "No bowler took a wicket",
+      taken ? `Best bowler: ${bowler}, ${taken} wicket${taken === 1 ? "" : "s"}` : "No bowler took a wicket",
       `Biggest over: over ${over}, ${overRuns} runs`,
     ],
   };
+}
+
+// Refuse a text that names a player who is not in the facts.
+export function onlyKnownPlayers(text: string, facts: string) {
+  const surname = (name: string) => name.split(" ").at(-1)!;
+  return TEAMS.flatMap((t) => t.players.map((p) => surname(p.name)))
+    .every((s) => !new RegExp(`\\b${s}\\b`, "i").test(text) || new RegExp(`\\b${s}\\b`, "i").test(facts));
 }
 
 // Refuse a text with any number that is not in the facts.
@@ -35,6 +43,6 @@ export async function summarise(balls: BallMessage[]): Promise<Summary> {
   const source = JSON.stringify(facts);
   const reply = await askAi(
     "Write a 2 sentence cricket innings summary using only these facts. No other numbers, names or claims.", source);
-  const text = reply && reply.length < 500 && onlyKnownNumbers(reply, source) ? reply : `${facts.title}.`;
+  const text = reply && reply.length < 500 && onlyKnownNumbers(reply, source) && onlyKnownPlayers(reply, source) ? reply : `${facts.title}.`;
   return { innings: balls[0].innings, title: facts.title, text, highlights: facts.highlights };
 }

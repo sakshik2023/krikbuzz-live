@@ -2,7 +2,7 @@
 // If it stops, the lock is freed and another server takes over within 3 seconds.
 import { pool } from "../db/pool.js";
 
-export async function runAsLeader(start: () => void, stop: () => void) {
+export async function runAsLeader(start: () => void, stop: () => unknown) {
   try {
     const client = await pool.connect();
     const { rows } = await client.query("SELECT pg_try_advisory_lock(4242) AS ok");
