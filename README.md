@@ -3,15 +3,15 @@
 A live cricket match centre: a simulated T20 that never stops, with ball-by-ball commentary, predictions, fan chat,
 a full scorecard and "Ask the match". Built for India AI Open, Round 2 (Full Stack Developer, Build).
 
-- **Live link:** _TODO: add the link after deploying_
+- **Live link:** https://krikbuzz-live-krai.onrender.com
 - **How it works and why:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
 ## Test logins
 
 | Role | Email | Password | Can also |
 |---|---|---|---|
-| Fan | _TODO: DEMO_FAN_EMAIL_ | _TODO_ | Predict, chat, ask |
-| Admin | _TODO: ADMIN_EMAIL_ | _TODO_ | Choose the pitch, bowl a ball |
+| Fan | rounik@example.com | sakshi@071125 | Predict, chat, ask |
+| Admin | sakshi@example.com | rounik@061025 | Choose the pitch, bowl a ball |
 
 These are made for reviewers from server settings. You can also sign up; every new account is a fan.
 
@@ -76,7 +76,7 @@ Built with AI tools, as the rules allow.
 
 | Where | How AI was used | How it was checked |
 |---|---|---|
-| First version (match engine, API, live feed, website) | _TODO (Sakshi): which tools, for what, and what you changed or rejected_ | _TODO_ |
+| First version (match engine, API, live feed, website) | Claude (claude.ai chat) helped design the architecture and wrote the code from my brief | I ran it on my laptop, tried the screens, and rejected the first colour design |
 | 27 Dec: review against the brief | Claude Code compared the code with the brief and ran it | Each problem was reproduced before it was fixed |
 | 27 Dec: fixes and scorecard | Claude Code wrote the prediction scoring fix, commentary checks, more Ask question types, shared scorecard, database clean-up, tests, and these documents | Unit, database, contract and 50 viewer tests |
 | 27 Dec: screen design | Claude Code redesigned the website: scoreboard, bottom navigation, run chart, dark mode | Screens compared before and after; keyboard and contrast checked |
